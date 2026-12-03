@@ -1277,6 +1277,7 @@ const MAX_VOICES = 24;
 const THROTTLE_MS = 30;
 const lastPlayed = new Map<SfxName, number>();
 let visibilityHooked = false;
+let gesturesHooked = false;
 
 const wallMs = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
@@ -1309,6 +1310,19 @@ function hookVisibility(): void {
   });
 }
 
+// 게임패드 입력은 브라우저가 사용자 동작으로 치지 않아, 패드로만 시작하면 AudioContext가 멈춘 채 남고 소리가 나지 않는다.
+// 그 뒤 키보드·마우스·터치를 한 번이라도 쓰면 그 동작 안에서 다시 깨운다(패드만 쓰는 동안은 브라우저 정책상 깨울 수 없다).
+function hookGestures(): void {
+  if (gesturesHooked || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+  gesturesHooked = true;
+  const wake = () => {
+    const e = engine;
+    if (!e || !unlocked || e.ctx.state === 'running' || pageHidden()) return;
+    settle(e.ctx.resume(), 'AudioContext resume on gesture failed');
+  };
+  for (const type of ['pointerdown', 'keydown', 'touchend']) window.addEventListener(type, wake, { capture: true, passive: true });
+}
+
 function unlock(): void {
   if (engineFailed) return;
   try {
@@ -1324,6 +1338,7 @@ function unlock(): void {
         return;
       }
       hookVisibility();
+      hookGestures();
     }
     const ctx = engine.ctx;
     if (ctx.state !== 'running' && !pageHidden()) settle(ctx.resume(), 'AudioContext resume failed');

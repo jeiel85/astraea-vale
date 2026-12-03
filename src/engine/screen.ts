@@ -27,6 +27,25 @@ export class Screen {
     this.wctx.imageSmoothingEnabled = false;
     window.addEventListener('resize', () => this.resize());
     this.resize();
+    this.watchDpr();
+  }
+
+  /**
+   * 창을 배율이 다른 모니터로 옮기면 resize 없이 devicePixelRatio만 바뀌어 캔버스가 흐려진다.
+   * 지금 배율에서 벗어날 때 알려 주는 미디어 쿼리로 감지해 다시 맞추고, 새 배율로 다시 건다.
+   */
+  private watchDpr(): void {
+    if (typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+    if (typeof mq.addEventListener !== 'function') return;
+    mq.addEventListener(
+      'change',
+      () => {
+        this.resize();
+        this.watchDpr();
+      },
+      { once: true },
+    );
   }
 
   resize(): void {

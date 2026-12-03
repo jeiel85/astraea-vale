@@ -68,6 +68,8 @@ export class Game implements WorldHost {
   private ending = false;
   private last = 0;
   private saveError: string | null = null;
+  /** 마지막으로 저장하거나 불러온 시점의 게임 시각(clockMark) */
+  private savedMark = '';
   /** 프레임 처리 중 예외가 나면 채워지고, 오류 화면을 띄운다 */
   crash: { message: string; from: 'title' | 'play' } | null = null;
 
@@ -81,6 +83,27 @@ export class Game implements WorldHost {
       /* 설정이 깨졌으면 기본값을 쓴다 */
     }
     this.title = new TitleScreen(() => this.hasSave(), () => this.saveError);
+    // 저장은 잠자리에서만 된다. 하루 도중 탭을 닫거나 새로 고치면 그날 진행이 사라지므로 브라우저의 나가기 확인을 띄운다.
+    window.addEventListener('beforeunload', (e) => {
+      if (!this.hasUnsavedProgress()) return;
+      e.preventDefault();
+      e.returnValue = '';
+    });
+    // 이름 입력·공유 코드 붙여넣기처럼 Promise로 이어지는 경로의 예외는 프레임 경계(tick) 밖이라 처리되지 않은 거부로
+    // 남고 화면에는 아무 일도 없었다. 여기서 받아 프레임 예외와 같은 오류 화면을 띄운다.
+    window.addEventListener('unhandledrejection', (e) => {
+      e.preventDefault();
+      this.enterCrash(e.reason);
+    });
+  }
+
+  /** 플레이 중이고, 마지막 저장(또는 불러오기) 뒤로 게임 시각이 흘렀으면 true */
+  hasUnsavedProgress(): boolean {
+    return this.mode === 'play' && this.clockMark() !== this.savedMark;
+  }
+
+  private clockMark(): string {
+    return `${this.state.day}:${this.state.minutes}`;
   }
 
   start(): void {
@@ -163,6 +186,7 @@ export class Game implements WorldHost {
     if (!st) return '이 브라우저에서는 저장할 수 없다(저장소 차단).';
     this.state.rngState = this.rng.state;
     const r = saveTo(st, this.state);
+    if (r.ok) this.savedMark = this.clockMark();
     return r.ok ? '저장했다.' : r.reason;
   }
 
@@ -170,6 +194,7 @@ export class Game implements WorldHost {
     // 이전 세션이 하루 마감 도중 버려졌어도(오류 화면 → 타이틀) 새 세션은 깨끗하게 시작한다.
     this.ending = false;
     this.state = s;
+    this.savedMark = this.clockMark();
     this.rng = new Rng(1);
     this.rng.state = s.rngState;
     this.world = new World(this);
@@ -222,6 +247,7 @@ export class Game implements WorldHost {
       return;
     }
     // 창을 닫은 바로 그 키가 월드 입력(예: Esc → 메뉴)으로 다시 쓰이지 않게, 창이 열려 있던 프레임은 월드를 멈춘다.
+    this.dropLostPads();
     const hadModal = this.ui.open;
     if (hadModal) this.ui.update(dt, inp);
     else this.pollJoin();
@@ -327,6 +353,23 @@ export class Game implements WorldHost {
     this.toast(`${p.index + 1}P 참가! (${deviceLabel(dev)})`, UI.mint);
   }
 
+  /**
+   * 연결이 끊긴 게임패드의 손님(2P~)을 내보낸다. 남겨 두면 입력 없이 서 있으면서 협동 카메라를 붙잡는다.
+   * 1P는 저장·메뉴의 주인이라 남긴다. 다시 연결하면 Start/A로 다시 참가한다.
+   */
+  private dropLostPads(): void {
+    for (const i of this.input.lostPads) {
+      const dev = `pad${i}` as DeviceId;
+      const p = this.world.players.find((q) => q.dev === dev);
+      if (!p || p.index === 0) continue;
+      // 그 패드가 연 창은 다른 장치로 닫을 수 없으므로 함께 닫는다.
+      for (const m of this.ui.items) if (m.owner === dev) m.done = true;
+      const label = `${p.index + 1}P`;
+      this.world.removePlayer(p.index);
+      this.toast(`${label} 게임패드 연결이 끊겨 빠졌다. 다시 연결하고 Start를 누르면 참가한다.`, UI.gold);
+    }
+  }
+
   // ── WorldHost ────────────────────────────────────
   toast(msg: string, color: string = UI.text): void {
     this.toasts.push({ msg, color, life: 4 });
@@ -412,9 +455,13 @@ export class Game implements WorldHost {
     const items = this.world.players.slice(1).map((p) => ({
       label: `${p.index + 1}P 내보내기 (${deviceLabel(p.dev)})`,
       act: () => {
-        if (p.dev === 'kb2') this.input.kb2Active = false;
-        this.world.removePlayer(p.index);
-        this.toast(`${p.index + 1}P가 떠났다.`);
+        // 메뉴가 열린 동안 다른 손님이 빠지면(패드 연결 끊김) 번호가 당겨지므로, 그때의 번호가 아니라 지금 명단에서 찾는다.
+        const idx = this.world.players.indexOf(p);
+        if (idx > 0) {
+          if (p.dev === 'kb2') this.input.kb2Active = false;
+          this.world.removePlayer(idx);
+          this.toast(`${idx + 1}P가 떠났다.`);
+        }
         this.closeTop();
       },
     }));

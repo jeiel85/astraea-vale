@@ -455,9 +455,13 @@ export class Game implements WorldHost {
     const items = this.world.players.slice(1).map((p) => ({
       label: `${p.index + 1}P 내보내기 (${deviceLabel(p.dev)})`,
       act: () => {
-        if (p.dev === 'kb2') this.input.kb2Active = false;
-        this.world.removePlayer(p.index);
-        this.toast(`${p.index + 1}P가 떠났다.`);
+        // 메뉴가 열린 동안 다른 손님이 빠지면(패드 연결 끊김) 번호가 당겨지므로, 그때의 번호가 아니라 지금 명단에서 찾는다.
+        const idx = this.world.players.indexOf(p);
+        if (idx > 0) {
+          if (p.dev === 'kb2') this.input.kb2Active = false;
+          this.world.removePlayer(idx);
+          this.toast(`${idx + 1}P가 떠났다.`);
+        }
         this.closeTop();
       },
     }));

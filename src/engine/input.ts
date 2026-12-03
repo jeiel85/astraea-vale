@@ -78,6 +78,8 @@ export class Input {
   lastDevice: DeviceId | null = null;
   time = 0;
   textFocus = false;
+  /** 이번 프레임에 연결이 끊긴 게임패드 번호(poll마다 새로 채운다) */
+  readonly lostPads: number[] = [];
 
   constructor(screen: Screen) {
     window.addEventListener('keydown', (e) => {
@@ -132,6 +134,7 @@ export class Input {
   poll(dt: number): void {
     this.time += dt;
     const pads = typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [];
+    this.lostPads.length = 0;
     for (let i = 0; i < 4; i++) {
       this.padPrev[i] = this.padNow[i]!;
       const p = pads[i];
@@ -140,6 +143,7 @@ export class Input {
         this.padAxes[i] = [...p.axes];
         if (this.padNow[i]!.some((b, j) => b && !this.padPrev[i]![j])) this.lastDevice = `pad${i}` as DeviceId;
       } else {
+        if (this.padPrev[i]!.length > 0) this.lostPads.push(i);
         this.padNow[i] = [];
         this.padAxes[i] = [];
       }
